@@ -48,7 +48,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 /**
- * Zero-Firebase foreground voice agent ("Hidden Pilot").
+ * Local-only foreground voice agent ("Hidden Pilot").
  * Runs persistently in the background with Pause/Resume, Listen, Stop,
  * and Confirm/Cancel notification controls, executing queued multi-step
  * conversational commands via VoxPilotAccessibilityService.

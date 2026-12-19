@@ -272,7 +272,7 @@ fun SettingsScreen(
                 }
             }
 
-            // Optional BYO Free-Tier AI API Key (Zero Firebase)
+            // Optional BYO Free-Tier AI API Key (Offline-First)
             item {
                 SectionLabel(stringResource(R.string.settings_section_optional_ai))
                 Spacer(modifier = Modifier.height(8.dp))

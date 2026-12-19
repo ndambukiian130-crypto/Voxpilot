@@ -52,7 +52,7 @@ class VoxPilotAccessibilityService : AccessibilityService() {
         super.onServiceConnected()
         instance = this
         PilotBus.update { it.copy(isAccessibilityConnected = true) }
-        Log.i(TAG, "VoxPilot AccessibilityService connected (zero-Firebase).")
+        Log.i(TAG, "VoxPilot AccessibilityService connected (local-only mode).")
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {

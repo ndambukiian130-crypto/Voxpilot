@@ -91,9 +91,9 @@
     <string name="settings_installed">Installed</string>
     <string name="settings_not_installed">Not found</string>
     <string name="settings_section_about">Mode &amp; Transparency</string>
-    <string name="settings_mode_title">$0 Offline-First Mode (Zero Firebase)</string>
-    <string name="settings_mode_desc">VoxPilot uses on-device SpeechRecognizer, TextToSpeech, Android AccessibilityService, a foreground microphone service, and an optional floating pill—with zero Firebase dependencies. Optional BYO API keys stay strictly on this device. Apps using AccessibilityService are for direct APK install and are not eligible for the Google Play Creator Program.</string>
-    <string name="settings_about_version">VoxPilot 2.0 (Zero-Firebase)</string>
+    <string name="settings_mode_title">$0 Offline-First Mode (Local Only)</string>
+    <string name="settings_mode_desc">VoxPilot uses on-device SpeechRecognizer, TextToSpeech, Android AccessibilityService, a foreground microphone service, and an optional floating pill—with zero cloud backend dependencies. Optional BYO API keys stay strictly on this device. Apps using AccessibilityService are for direct APK install and are not eligible for the Google Play Creator Program.</string>
+    <string name="settings_about_version">VoxPilot 2.0 (Offline-First)</string>
     <string name="settings_continuous_hidden_title">Continuous hidden listening</string>
     <string name="settings_continuous_hidden_desc">Keep listening automatically in the background (off = push-to-listen from notification or floating pill)</string>
     <string name="settings_section_optional_ai">Optional AI Fallback ($0 Default)</string>

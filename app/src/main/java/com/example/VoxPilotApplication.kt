@@ -7,7 +7,7 @@ import android.os.Build
 import android.util.Log
 
 /**
- * Zero-Firebase Application entry point for VoxPilot.
+ * Offline-first Application entry point for VoxPilot.
  * Initializes only local notification channels so foreground and
  * accessibility services run cleanly with zero external SDK setup.
  */
@@ -21,7 +21,7 @@ class VoxPilotApplication : Application() {
     override fun onCreate() {
         super.onCreate()
         createAgentNotificationChannel()
-        Log.i(TAG, "VoxPilot started (offline-first, zero-Firebase mode).")
+        Log.i(TAG, "VoxPilot started (offline-first, local-only mode).")
     }
 
     private fun createAgentNotificationChannel() {

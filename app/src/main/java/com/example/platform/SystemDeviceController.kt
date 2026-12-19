@@ -11,7 +11,7 @@ import android.util.Log
 import android.view.KeyEvent
 
 /**
- * Zero-Firebase local hardware and system settings controller.
+ * Offline-first local hardware and system settings controller.
  * Executes real Android API calls for flashlight, volume, media keys, and exact Settings panels.
  */
 class SystemDeviceController(private val context: Context) {

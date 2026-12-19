@@ -8,7 +8,7 @@ import com.example.model.RiskLevel
 import com.example.service.SessionContext
 
 /**
- * Zero-Firebase command planner backed by VoxPilot's offline conversational parser.
+ * Offline-first command planner backed by VoxPilot's local conversational parser.
  * Produces structured CommandPlan objects for preview cards, routines, and history.
  */
 class GeminiCommandPlanner {

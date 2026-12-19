@@ -27,7 +27,7 @@ data class ScreenStepDecision(
 )
 
 /**
- * Zero-Firebase screen decision helper.
+ * Local-only screen decision helper.
  * Uses the user's optional free-tier API key ONLY when supplied in Settings;
  * otherwise returns null so the on-device ConversationalPlanner runs 100% offline.
  */

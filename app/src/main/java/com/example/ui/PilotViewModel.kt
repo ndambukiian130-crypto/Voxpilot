@@ -257,7 +257,7 @@ class PilotViewModel(application: Application) : AndroidViewModel(application) {
     private fun transcribeAndRunAudio(bytes: ByteArray, mimeType: String) {
         _plannerState.value = PlannerUiState.Idle
         _toastEvents.tryEmit(
-            "Offline zero-Firebase mode uses on-device SpeechRecognizer. Tap the mic orb or System Voice to speak."
+            "Offline-first mode uses on-device SpeechRecognizer. Tap the mic orb or System Voice to speak."
         )
     }
 

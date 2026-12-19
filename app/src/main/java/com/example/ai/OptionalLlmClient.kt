@@ -9,7 +9,7 @@ import java.net.URL
 
 /**
  * Optional, BYO free-tier API key fallback using standard HttpURLConnection.
- * Zero Firebase, zero extra Gradle libraries, never logs the user's API key.
+ * No external SDKs or extra Gradle libraries; never logs the user's API key.
  * When apiKey is blank (default $0 offline mode), no network call is ever made.
  */
 object OptionalLlmClient {
