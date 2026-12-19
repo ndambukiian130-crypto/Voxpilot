@@ -1,0 +1,116 @@
+<resources>
+    <string name="app_name">VoxPilot</string>
+    <string name="app_tagline">AI Voice Phone Pilot</string>
+
+    <!-- Navigation -->
+    <string name="nav_voice">Voice</string>
+    <string name="nav_routines">Routines</string>
+    <string name="nav_history">History</string>
+    <string name="nav_settings">Settings</string>
+
+    <!-- Voice Console -->
+    <string name="voice_hint_idle">Tap to speak a command</string>
+    <string name="voice_hint_listening">Listening…</string>
+    <string name="voice_hint_planning">Planning steps with AI…</string>
+    <string name="voice_hint_executing">Running phone action…</string>
+    <string name="voice_type_placeholder">Or type a command (e.g. Open WhatsApp Business…)</string>
+    <string name="voice_send_desc">Run command</string>
+    <string name="voice_mic_desc">Toggle voice listening</string>
+    <string name="voice_stop_desc">Stop listening</string>
+    <string name="voice_speak_toggle_desc">Toggle spoken responses</string>
+    <string name="voice_permission_title">Microphone access needed</string>
+    <string name="voice_permission_body">VoxPilot uses your microphone to hear voice commands directly on your device. You can also type commands anytime.</string>
+    <string name="voice_permission_grant">Allow Mic</string>
+    <string name="voice_permission_settings">Open Settings</string>
+    <string name="voice_quick_prompts_label">Try saying</string>
+    <string name="voice_guided_badge">Guided step</string>
+    <string name="voice_direct_badge">Direct action</string>
+    <string name="voice_sensitive_badge">Needs confirm</string>
+    <string name="voice_btn_execute">Execute now</string>
+    <string name="voice_btn_launch_and_guide">Open app &amp; guide me</string>
+    <string name="voice_btn_cancel">Cancel</string>
+    <string name="voice_btn_done">Mark done</string>
+    <string name="voice_btn_save_routine">Save routine</string>
+    <string name="voice_btn_repeat">Run again</string>
+    <string name="voice_btn_read_aloud">Read aloud</string>
+    <string name="voice_checklist_title">Manual follow-up steps</string>
+    <string name="voice_compliance_note">In-app taps inside other apps (like deleting a chat) cannot be performed automatically under standard Android permissions, so VoxPilot opens the target app and walks you through each tap step by step.</string>
+    <string name="voice_retry_command">Try again</string>
+    <string name="voice_dismiss">Dismiss</string>
+    <string name="voice_clear_plan">New command</string>
+
+    <!-- Routines -->
+    <string name="routines_title">Voice Routines</string>
+    <string name="routines_subtitle">Saved phrases you can run with one tap</string>
+    <string name="routines_add">New Routine</string>
+    <string name="routines_empty_title">No routines yet</string>
+    <string name="routines_empty_body">Save your favorite multi-step commands for instant one-tap launch.</string>
+    <string name="routines_dialog_title_add">Create Voice Routine</string>
+    <string name="routines_dialog_title_edit">Edit Voice Routine</string>
+    <string name="routines_label_title">Routine name</string>
+    <string name="routines_label_phrase">Voice command phrase</string>
+    <string name="routines_label_category">Category</string>
+    <string name="routines_save">Save</string>
+    <string name="routines_delete_desc">Delete routine</string>
+    <string name="routines_edit_desc">Edit routine</string>
+    <string name="routines_pin_desc">Pin routine</string>
+    <string name="routines_run_desc">Run routine</string>
+
+    <!-- History -->
+    <string name="history_title">Activity Log</string>
+    <string name="history_subtitle">Recent voice commands and execution status</string>
+    <string name="history_clear_all">Clear</string>
+    <string name="history_clear_confirm_title">Clear activity log?</string>
+    <string name="history_clear_confirm_body">This removes all saved command logs from this device.</string>
+    <string name="history_empty_title">No commands run yet</string>
+    <string name="history_empty_body">Speak or type a phone command to see your AI plans and step logs here.</string>
+    <string name="history_search_placeholder">Filter history…</string>
+    <string name="history_replay_desc">Replay command</string>
+    <string name="history_delete_desc">Remove log item</string>
+    <string name="history_status_executed">Executed</string>
+    <string name="history_status_guided">Guided</string>
+    <string name="history_status_cancelled">Cancelled</string>
+    <string name="history_status_failed">Failed</string>
+
+    <!-- Settings -->
+    <string name="settings_title">Pilot Controls</string>
+    <string name="settings_subtitle">Voice feedback, confirmations &amp; app defaults</string>
+    <string name="settings_section_voice">Voice &amp; Speech</string>
+    <string name="settings_tts_title">Spoken feedback</string>
+    <string name="settings_tts_desc">Read action confirmations and follow-up steps aloud</string>
+    <string name="settings_tts_rate_title">Speech speed</string>
+    <string name="settings_section_safety">Execution &amp; Safety</string>
+    <string name="settings_confirm_title">Confirm before running</string>
+    <string name="settings_confirm_desc">Pause on calls, messages, and delete-chat guidance before opening</string>
+    <string name="settings_auto_safe_title">Auto-launch safe intents</string>
+    <string name="settings_auto_safe_desc">Immediately open apps, settings, searches, and timers when planned</string>
+    <string name="settings_section_apps">Preferred Messaging</string>
+    <string name="settings_wa_standard">WhatsApp</string>
+    <string name="settings_wa_business">WhatsApp Business</string>
+    <string name="settings_section_apps_status">Detected Target Apps</string>
+    <string name="settings_installed">Installed</string>
+    <string name="settings_not_installed">Not found</string>
+    <string name="settings_section_about">Mode &amp; Transparency</string>
+    <string name="settings_mode_title">Full Voice Automation Mode</string>
+    <string name="settings_mode_desc">VoxPilot uses Android AccessibilityService, foreground microphone listening, and an optional floating pill to operate apps hands-free by voice. Apps using AccessibilityService are not eligible for the Google Play Creator Program.</string>
+    <string name="settings_about_version">VoxPilot 1.0</string>
+
+    <!-- Accessibility & Hidden Pilot -->
+    <string name="accessibility_service_label">VoxPilot Voice Control</string>
+    <string name="accessibility_service_description">Allows VoxPilot to read visible controls and perform taps, long-presses, typing, and scrolling in response to your voice commands.</string>
+    <string name="pilot_hidden_start">Start Hidden Pilot</string>
+    <string name="pilot_hidden_stop">Stop Hidden Pilot</string>
+    <string name="pilot_accessibility_on">Pilot On</string>
+    <string name="pilot_accessibility_off">Enable Control</string>
+    <string name="voice_gemini_mic">Voice Clip</string>
+    <string name="voice_system_mic">System Voice</string>
+    <string name="settings_section_permissions">System Permissions</string>
+    <string name="settings_perm_accessibility">Accessibility Control</string>
+    <string name="settings_perm_accessibility_desc">Read screens, tap buttons, long-press chats, and scroll hands-free</string>
+    <string name="settings_perm_overlay">Floating Status Pill</string>
+    <string name="settings_perm_overlay_desc">Keep a tiny draggable mic badge visible over WhatsApp &amp; other apps</string>
+    <string name="settings_perm_mic">Microphone</string>
+    <string name="settings_perm_mic_desc">Capture spoken commands in foreground and hidden mode</string>
+    <string name="settings_perm_notifications">Foreground Notification</string>
+    <string name="settings_perm_notifications_desc">Show active status with Pause and Stop controls</string>
+</resources>

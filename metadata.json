@@ -1,0 +1,6 @@
+{
+  "name": "VoxPilot",
+  "description": "AI voice command assistant that launches apps, executes device intents, and guides multi-step phone actions with spoken feedback.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
