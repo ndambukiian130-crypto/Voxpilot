@@ -91,12 +91,13 @@ import com.example.ui.theme.SkyInfo
 import com.example.ui.theme.TealContainer
 
 private val QUICK_PROMPTS = listOf(
-    "Open WhatsApp Business and delete Kelvin's chat",
-    "Click execute now",
-    "Set a 10 minute timer",
-    "Open Wi-Fi settings",
-    "Scroll down",
-    "Go home",
+    "Open WhatsApp and search for Cynthia and send her hey",
+    "Click okay, then go back to home, then open YouTube",
+    "Go on Gallery, scroll down to recently deleted",
+    "Delete the first two images",
+    "Turn on flashlight",
+    "Read screen",
+    "Volume up",
 )
 
 @Composable

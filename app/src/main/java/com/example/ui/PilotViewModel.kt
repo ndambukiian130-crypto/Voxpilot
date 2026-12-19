@@ -255,28 +255,10 @@ class PilotViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun transcribeAndRunAudio(bytes: ByteArray, mimeType: String) {
-        _plannerState.value = PlannerUiState.Planning("Transcribing your voice…")
-        viewModelScope.launch {
-            try {
-                val transcript = screenPlanner.transcribeAudio(bytes, mimeType)
-                if (isSilenceSentinel(transcript)) {
-                    _plannerState.value = PlannerUiState.Idle
-                    _toastEvents.tryEmit("No clear speech heard. Speak closer to the mic or type a command.")
-                } else {
-                    _typedCommand.value = transcript
-                    _toastEvents.tryEmit("Heard: \"$transcript\"")
-                    handleSpokenInApp(transcript)
-                }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                Log.e(TAG, "Gemini audio transcription failed", e)
-                _plannerState.value = PlannerUiState.Error(
-                    "Voice recording",
-                    e.localizedMessage ?: "Audio transcription failed."
-                )
-            }
-        }
+        _plannerState.value = PlannerUiState.Idle
+        _toastEvents.tryEmit(
+            "Offline zero-Firebase mode uses on-device SpeechRecognizer. Tap the mic orb or System Voice to speak."
+        )
     }
 
     fun submitCommand(rawCommand: String, fromRoutineId: Int? = null) {
@@ -320,6 +302,7 @@ class PilotViewModel(application: Application) : AndroidViewModel(application) {
                     command = cleaned,
                     preferredWhatsApp = currentSettings.preferredWhatsApp,
                     installedAppNames = installedNames,
+                    session = PilotBus.agentState.value.session,
                 )
 
                 val shouldAutoRun = currentSettings.autoLaunchSafeIntents &&
@@ -394,9 +377,14 @@ class PilotViewModel(application: Application) : AndroidViewModel(application) {
     private fun looksLikeCrossAppAgentTask(cmd: String): Boolean {
         val lower = cmd.lowercase()
         val keywords = listOf(
-            "delete", "clear chat", "remove message", "pinned", "long press",
-            "click", "tap", "press", "scroll", "type ", "and send", "execute now",
-            "unpin", "archive", "block", "mute",
+            "delete", "clear chat", "remove", "pinned", "long press", "double tap",
+            "click", "tap", "press", "scroll", "swipe", "zoom", "pinch",
+            "type ", "append", "send", "execute now", "search for", "search ",
+            "then ", "and go", "and open", "first two", "first three",
+            "recently deleted", "empty trash", "flashlight", "torch", "volume",
+            "mute", "unmute", "pause", "play", "skip", "read screen", "recents",
+            "notifications", "quick settings", "lock screen", "dismiss", "select all",
+            "go home", "go back", "unpin", "archive", "block",
         )
         return keywords.any { lower.contains(it) }
     }
@@ -562,6 +550,26 @@ class PilotViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             repository.setPreferredWhatsApp(preferred)
             _toastEvents.tryEmit("Default messaging app set to ${preferred.displayName}.")
+        }
+    }
+
+    fun toggleContinuousHidden(enabled: Boolean) {
+        viewModelScope.launch {
+            repository.setContinuousHiddenListening(enabled)
+            _toastEvents.tryEmit(
+                if (enabled) "Hidden Pilot set to continuous hands-free listening."
+                else "Hidden Pilot set to push-to-listen from notification or pill."
+            )
+        }
+    }
+
+    fun saveOptionalApiKey(apiKey: String) {
+        viewModelScope.launch {
+            repository.setOptionalApiKey(apiKey)
+            _toastEvents.tryEmit(
+                if (apiKey.isBlank()) "Optional API key cleared. Running 100% offline."
+                else "Optional API key saved locally on this device."
+            )
         }
     }
 

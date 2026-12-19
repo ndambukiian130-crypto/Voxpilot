@@ -23,6 +23,8 @@ class SettingsStore(private val context: Context) {
         val CONFIRM_BEFORE = booleanPreferencesKey("confirm_before")
         val AUTO_SAFE = booleanPreferencesKey("auto_safe")
         val PREFERRED_WA = stringPreferencesKey("preferred_wa")
+        val CONTINUOUS_HIDDEN = booleanPreferencesKey("continuous_hidden_listening")
+        val OPTIONAL_API_KEY = stringPreferencesKey("optional_llm_api_key")
     }
 
     val settings: Flow<PilotSettings> = context.pilotDataStore.data.map { prefs ->
@@ -35,6 +37,8 @@ class SettingsStore(private val context: Context) {
             confirmBeforeExecuting = prefs[Keys.CONFIRM_BEFORE] ?: true,
             autoLaunchSafeIntents = prefs[Keys.AUTO_SAFE] ?: false,
             preferredWhatsApp = wa,
+            continuousHiddenListening = prefs[Keys.CONTINUOUS_HIDDEN] ?: true,
+            optionalApiKey = prefs[Keys.OPTIONAL_API_KEY].orEmpty(),
         )
     }
 
@@ -56,5 +60,13 @@ class SettingsStore(private val context: Context) {
 
     suspend fun setPreferredWhatsApp(preferred: PreferredWhatsApp) {
         context.pilotDataStore.edit { it[Keys.PREFERRED_WA] = preferred.name }
+    }
+
+    suspend fun setContinuousHiddenListening(enabled: Boolean) {
+        context.pilotDataStore.edit { it[Keys.CONTINUOUS_HIDDEN] = enabled }
+    }
+
+    suspend fun setOptionalApiKey(apiKey: String) {
+        context.pilotDataStore.edit { it[Keys.OPTIONAL_API_KEY] = apiKey.trim() }
     }
 }

@@ -125,6 +125,8 @@ data class PilotSettings(
     val confirmBeforeExecuting: Boolean = true,
     val autoLaunchSafeIntents: Boolean = false,
     val preferredWhatsApp: PreferredWhatsApp = PreferredWhatsApp.BUSINESS,
+    val continuousHiddenListening: Boolean = true,
+    val optionalApiKey: String = "",
 )
 
 data class DetectedApp(

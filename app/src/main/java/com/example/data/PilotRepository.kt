@@ -72,4 +72,8 @@ class PilotRepository(
     suspend fun setAutoLaunchSafe(enabled: Boolean) = settingsStore.setAutoLaunchSafe(enabled)
     suspend fun setPreferredWhatsApp(preferred: PreferredWhatsApp) =
         settingsStore.setPreferredWhatsApp(preferred)
+    suspend fun setContinuousHiddenListening(enabled: Boolean) =
+        settingsStore.setContinuousHiddenListening(enabled)
+    suspend fun setOptionalApiKey(apiKey: String) =
+        settingsStore.setOptionalApiKey(apiKey)
 }

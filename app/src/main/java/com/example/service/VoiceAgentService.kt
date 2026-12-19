@@ -2,8 +2,6 @@ package com.example.service
 
 import android.annotation.SuppressLint
 import android.app.Notification
-import android.app.NotificationChannel
-import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
@@ -12,8 +10,10 @@ import android.content.pm.ServiceInfo
 import android.graphics.Color
 import android.graphics.PixelFormat
 import android.graphics.drawable.GradientDrawable
+import android.net.Uri
 import android.os.Build
 import android.os.IBinder
+import android.provider.AlarmClock
 import android.provider.Settings
 import android.util.Log
 import android.view.Gravity
@@ -26,11 +26,16 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import com.example.MainActivity
 import com.example.R
+import com.example.VoxPilotApplication
+import com.example.ai.ConversationalPlanner
 import com.example.ai.ScreenActionKind
 import com.example.ai.ScreenAgentPlanner
+import com.example.ai.VoiceActionStep
+import com.example.ai.VoiceStepType
 import com.example.data.SettingsStore
 import com.example.model.PilotSettings
 import com.example.platform.IntentExecutor
+import com.example.platform.SystemDeviceController
 import com.example.platform.VoiceSpeechManager
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -42,60 +47,63 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
+/**
+ * Zero-Firebase foreground voice agent ("Hidden Pilot").
+ * Runs persistently in the background with Pause/Resume, Listen, Stop,
+ * and Confirm/Cancel notification controls, executing queued multi-step
+ * conversational commands via VoxPilotAccessibilityService.
+ */
 class VoiceAgentService : Service() {
 
     companion object {
         private const val TAG = "VoiceAgentService"
-        private const val CHANNEL_ID = "voxpilot_agent_channel"
         private const val NOTIF_ID = 4102
-        private const val MAX_AGENT_STEPS = 14
 
         const val ACTION_START = "com.example.action.AGENT_START"
         const val ACTION_STOP = "com.example.action.AGENT_STOP"
         const val ACTION_PAUSE_TOGGLE = "com.example.action.AGENT_PAUSE"
+        const val ACTION_LISTEN_NOW = "com.example.action.AGENT_LISTEN_NOW"
+        const val ACTION_CONFIRM_PENDING = "com.example.action.AGENT_CONFIRM"
+        const val ACTION_CANCEL_PENDING = "com.example.action.AGENT_CANCEL"
         const val ACTION_RUN_GOAL = "com.example.action.AGENT_RUN_GOAL"
         const val EXTRA_GOAL = "extra_goal"
 
-        fun start(context: Context) {
-            val intent = Intent(context, VoiceAgentService::class.java).apply {
-                action = ACTION_START
-            }
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                context.startForegroundService(intent)
-            } else {
-                context.startService(intent)
-            }
-        }
+        fun start(context: Context) = startWith(context, Intent(context, VoiceAgentService::class.java).apply {
+            action = ACTION_START
+        })
 
-        fun runGoal(context: Context, goal: String) {
-            val intent = Intent(context, VoiceAgentService::class.java).apply {
-                action = ACTION_RUN_GOAL
-                putExtra(EXTRA_GOAL, goal)
-            }
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                context.startForegroundService(intent)
-            } else {
-                context.startService(intent)
-            }
-        }
+        fun runGoal(context: Context, goal: String) = startWith(context, Intent(context, VoiceAgentService::class.java).apply {
+            action = ACTION_RUN_GOAL
+            putExtra(EXTRA_GOAL, goal)
+        })
 
         fun stop(context: Context) {
-            context.startService(
-                Intent(context, VoiceAgentService::class.java).apply { action = ACTION_STOP }
-            )
+            runCatching {
+                context.startService(Intent(context, VoiceAgentService::class.java).apply { action = ACTION_STOP })
+            }
+        }
+
+        private fun startWith(context: Context, intent: Intent) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                context.startForegroundService(intent)
+            } else {
+                context.startService(intent)
+            }
         }
     }
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
-    private val planner = ScreenAgentPlanner()
+    private val optionalAi = ScreenAgentPlanner()
     private lateinit var settingsStore: SettingsStore
     private lateinit var intentExecutor: IntentExecutor
+    private lateinit var deviceController: SystemDeviceController
     private lateinit var speechManager: VoiceSpeechManager
 
-    private var agentJob: Job? = null
+    private var queueJob: Job? = null
     private var paused = false
-    private var pendingConfirmIndex: Int? = null
-    private var pendingConfirmGoal: String? = null
+    private var pendingSteps: List<VoiceActionStep> = emptyList()
+    private var pendingConfirmStep: VoiceActionStep? = null
+    private var pendingGoalLabel: String = ""
 
     private var windowManager: WindowManager? = null
     private var overlayView: View? = null
@@ -105,13 +113,13 @@ class VoiceAgentService : Service() {
         super.onCreate()
         settingsStore = SettingsStore(this)
         intentExecutor = IntentExecutor(this)
+        deviceController = SystemDeviceController(this)
         speechManager = VoiceSpeechManager(
             context = this,
             onFinalTranscript = { spoken -> handleVoiceUtterance(spoken) },
-            onAudioClipCaptured = { bytes, mime -> handleAudioFallback(bytes, mime) },
+            onAudioClipCaptured = null,
         )
-        createNotificationChannel()
-        startForegroundCompat("Listening for voice commands…")
+        startForegroundCompat("Hidden Pilot ready — listening…")
 
         scope.launch {
             speechManager.state.collect { s ->
@@ -121,19 +129,18 @@ class VoiceAgentService : Service() {
                         lastTranscript = if (s.partialText.isNotBlank()) s.partialText else it.lastTranscript,
                         phase = when {
                             paused -> AgentPhase.PAUSED
-                            agentJob?.isActive == true && it.phase in listOf(AgentPhase.THINKING, AgentPhase.ACTING, AgentPhase.WAITING_CONFIRM) -> it.phase
+                            pendingConfirmStep != null -> AgentPhase.WAITING_CONFIRM
+                            queueJob?.isActive == true -> it.phase
                             s.isListening -> AgentPhase.LISTENING
                             else -> it.phase
-                        }
+                        },
                     )
                 }
                 refreshOverlayText()
             }
         }
         scope.launch {
-            PilotBus.agentState.collect {
-                refreshOverlayText()
-            }
+            PilotBus.agentState.collect { refreshOverlayText() }
         }
     }
 
@@ -145,24 +152,41 @@ class VoiceAgentService : Service() {
             }
             ACTION_PAUSE_TOGGLE -> {
                 paused = !paused
+                PilotBus.update { it.copy(isPaused = paused, phase = if (paused) AgentPhase.PAUSED else AgentPhase.LISTENING) }
                 if (paused) {
                     speechManager.setContinuousMode(false)
                     speechManager.stopListening()
-                    PilotBus.update { it.copy(phase = AgentPhase.PAUSED) }
-                    updateNotification("Pilot paused")
+                    updateNotification("Hidden Pilot paused")
                 } else {
-                    speechManager.setContinuousMode(true)
-                    speechManager.startListening()
-                    PilotBus.update { it.copy(phase = AgentPhase.LISTENING) }
+                    scope.launch {
+                        val s = settingsStore.settings.first()
+                        speechManager.setContinuousMode(s.continuousHiddenListening)
+                        speechManager.startListening()
+                    }
                     updateNotification("Listening hands-free…")
                 }
+                return START_STICKY
+            }
+            ACTION_LISTEN_NOW -> {
+                paused = false
+                PilotBus.update { it.copy(isPaused = false, phase = AgentPhase.LISTENING) }
+                speechManager.startListening()
+                updateNotification("Listening for command…")
+                return START_STICKY
+            }
+            ACTION_CONFIRM_PENDING -> {
+                confirmPendingAction()
+                return START_STICKY
+            }
+            ACTION_CANCEL_PENDING -> {
+                cancelPendingAction()
                 return START_STICKY
             }
             ACTION_RUN_GOAL -> {
                 val goal = intent.getStringExtra(EXTRA_GOAL)?.trim().orEmpty()
                 if (goal.isNotEmpty()) {
                     paused = false
-                    PilotBus.update { it.copy(isServiceRunning = true) }
+                    PilotBus.update { it.copy(isServiceRunning = true, isPaused = false) }
                     ensureOverlay()
                     launchGoal(goal)
                 }
@@ -173,163 +197,126 @@ class VoiceAgentService : Service() {
                 PilotBus.update {
                     it.copy(
                         isServiceRunning = true,
+                        isPaused = false,
                         isAccessibilityConnected = VoxPilotAccessibilityService.isConnected(),
                         phase = AgentPhase.LISTENING,
                         errorMessage = null,
                     )
                 }
                 ensureOverlay()
-                speechManager.setContinuousMode(true)
-                speechManager.startListening()
-                speechManager.speak("Pilot ready. Listening.")
-                updateNotification("Listening hands-free…")
-                return START_STICKY
-            }
-        }
-    }
-
-    private fun isSilenceSentinel(text: String): Boolean {
-        val clean = text.trim().lowercase().removeSurrounding("\"").removeSurrounding("(", ")").removeSurrounding("[", "]").trim()
-        return clean.isBlank() ||
-            clean == "no speech detected" ||
-            clean == "no speech" ||
-            clean == "silence" ||
-            clean == "inaudible" ||
-            clean == "none" ||
-            clean.startsWith("no audible speech") ||
-            clean.startsWith("no clear speech")
-    }
-
-    private fun handleAudioFallback(bytes: ByteArray, mimeType: String) {
-        scope.launch {
-            try {
-                PilotBus.update { it.copy(phase = AgentPhase.THINKING) }
-                val text = planner.transcribeAudio(bytes, mimeType)
-                if (!isSilenceSentinel(text)) {
-                    PilotBus.update { it.copy(lastTranscript = text) }
-                    handleVoiceUtterance(text)
-                } else {
-                    PilotBus.update { it.copy(phase = AgentPhase.LISTENING, lastTranscript = "") }
+                scope.launch {
+                    val s = settingsStore.settings.first()
+                    speechManager.setSpeechRate(s.ttsSpeechRate)
+                    speechManager.setContinuousMode(s.continuousHiddenListening)
+                    speechManager.startListening()
+                    if (s.spokenFeedbackEnabled) {
+                        speechManager.speak("Hidden Pilot ready.")
+                    }
+                    updateNotification(
+                        if (s.continuousHiddenListening) "Listening hands-free…" else "Tap Listen to speak"
+                    )
                 }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                Log.e(TAG, "Audio transcription failed", e)
-                PilotBus.update { it.copy(errorMessage = e.localizedMessage, phase = AgentPhase.ERROR) }
+                return START_STICKY
             }
         }
     }
 
     private fun handleVoiceUtterance(raw: String) {
         val text = raw.trim()
-        if (text.isEmpty() || paused) return
+        if (text.isEmpty()) return
         val lower = text.lowercase()
         PilotBus.update { it.copy(lastTranscript = text) }
 
-        val acc = VoxPilotAccessibilityService.instance
-
-        // Instant zero-latency spoken control commands
+        // Instant spoken controls
         when {
-            lower == "stop" || lower == "stop pilot" || lower == "exit pilot" -> {
-                speechManager.speak("Stopping pilot.")
+            lower in listOf("stop pilot", "exit pilot", "shut down pilot") -> {
+                speechManager.speak("Stopping Hidden Pilot.")
                 stopSelfClean()
                 return
             }
-            lower == "pause" -> {
+            lower == "pause" || lower == "pause pilot" -> {
                 paused = true
                 speechManager.setContinuousMode(false)
                 speechManager.stopListening()
-                PilotBus.update { it.copy(phase = AgentPhase.PAUSED) }
+                PilotBus.update { it.copy(isPaused = true, phase = AgentPhase.PAUSED) }
+                updateNotification("Hidden Pilot paused")
                 speechManager.speak("Paused.")
                 return
             }
-            lower == "cancel" || lower == "never mind" -> {
-                agentJob?.cancel()
-                pendingConfirmIndex = null
-                pendingConfirmGoal = null
-                PilotBus.update { it.copy(pendingConfirmPrompt = null, phase = AgentPhase.LISTENING) }
-                speechManager.speak("Cancelled.")
-                return
-            }
-            (lower.contains("confirm") || lower == "yes" || lower == "do it" || lower == "execute now") &&
-                pendingConfirmIndex != null -> {
-                val idx = pendingConfirmIndex!!
-                val goal = pendingConfirmGoal.orEmpty()
-                pendingConfirmIndex = null
-                pendingConfirmGoal = null
-                PilotBus.update { it.copy(pendingConfirmPrompt = null, phase = AgentPhase.ACTING) }
-                if (acc != null) {
-                    val ok = acc.clickNode(idx)
-                    PilotBus.appendStep("CONFIRM_CLICK", if (ok) "Confirmed and tapped destructive action." else "Could not tap confirm button.")
-                    speechManager.speak(if (ok) "Done." else "Could not tap button.")
-                    if (goal.isNotBlank() && ok) {
-                        scope.launch {
-                            delay(900L)
-                            PilotBus.update { it.copy(phase = AgentPhase.DONE) }
-                        }
+            lower == "resume" || lower == "continue" -> {
+                if (paused) {
+                    paused = false
+                    PilotBus.update { it.copy(isPaused = false, phase = AgentPhase.LISTENING) }
+                    scope.launch {
+                        val s = settingsStore.settings.first()
+                        speechManager.setContinuousMode(s.continuousHiddenListening)
+                        speechManager.startListening()
                     }
-                }
-                return
-            }
-            lower == "back" || lower == "go back" -> {
-                if (acc?.pressBack() == true) {
-                    PilotBus.appendStep("BACK", "Pressed Back")
-                    speechManager.speak("Back.")
-                }
-                return
-            }
-            lower == "home" || lower == "go home" || lower.contains("home menu") || lower.contains("home screen") -> {
-                if (acc?.pressHome() == true) {
-                    PilotBus.appendStep("HOME", "Went Home")
-                    speechManager.speak("Home.")
-                }
-                return
-            }
-            lower.contains("scroll down") -> {
-                if (acc?.scrollDown() == true) {
-                    PilotBus.appendStep("SCROLL_DOWN", "Scrolled down")
-                }
-                return
-            }
-            lower.contains("scroll up") -> {
-                if (acc?.scrollUp() == true) {
-                    PilotBus.appendStep("SCROLL_UP", "Scrolled up")
-                }
-                return
-            }
-            lower.startsWith("click ") || lower.startsWith("tap ") || lower.startsWith("press ") -> {
-                val target = text.substringAfter(" ").trim()
-                if (acc != null && acc.clickByText(target)) {
-                    PilotBus.appendStep("CLICK", "Tapped \"$target\"")
-                    speechManager.speak("Clicked $target.")
+                    speechManager.speak("Resumed.")
                     return
                 }
             }
-            lower == "execute now" || lower == "click now" -> {
-                if (acc != null && (acc.clickByText("Execute now") || acc.clickByText("Open app"))) {
-                    PilotBus.appendStep("CLICK", "Tapped Execute now")
-                    speechManager.speak("Executing.")
-                    return
-                }
+            pendingConfirmStep != null && lower in listOf(
+                "yes", "confirm", "do it", "proceed", "okay", "ok", "execute", "execute now", "delete it", "send it"
+            ) -> {
+                confirmPendingAction()
+                return
+            }
+            pendingConfirmStep != null && lower in listOf("cancel", "no", "stop", "never mind", "abort") -> {
+                cancelPendingAction()
+                return
+            }
+            lower in listOf("cancel", "stop", "never mind", "abort") -> {
+                queueJob?.cancel()
+                clearConfirmationState()
+                PilotBus.update { it.copy(phase = AgentPhase.LISTENING) }
+                speechManager.speak("Cancelled.")
+                updateNotification("Listening hands-free…")
+                return
             }
         }
 
-        // Complex natural language goal -> Gemini Screen Agent Loop
+        if (paused) return
         launchGoal(text)
     }
 
-    private fun launchGoal(goal: String) {
-        val acc = VoxPilotAccessibilityService.instance
-        if (acc == null) {
-            val msg = "Enable VoxPilot in Android Accessibility Settings to operate other apps."
-            PilotBus.update { it.copy(errorMessage = msg, phase = AgentPhase.ERROR) }
-            speechManager.speak("Please enable VoxPilot in Accessibility Settings first.")
-            return
+    private fun confirmPendingAction() {
+        val step = pendingConfirmStep ?: return
+        val remaining = pendingSteps
+        clearConfirmationState()
+        scope.launch {
+            val settings = settingsStore.settings.first()
+            PilotBus.appendStep("CONFIRMED", "Confirmed: ${step.description}")
+            val ok = executeSingleStep(step, settings, skipConfirm = true)
+            if (ok && remaining.isNotEmpty()) {
+                runQueue(pendingGoalLabel, remaining, settings)
+            } else {
+                PilotBus.update { it.copy(phase = if (ok) AgentPhase.DONE else AgentPhase.ERROR) }
+                updateNotification(if (ok) "Done: ${step.description}" else "Stopped: ${step.description}")
+                resumeListeningIfEnabled(settings)
+            }
         }
+    }
 
-        agentJob?.cancel()
-        pendingConfirmIndex = null
-        pendingConfirmGoal = null
+    private fun cancelPendingAction() {
+        clearConfirmationState()
+        queueJob?.cancel()
+        PilotBus.appendStep("CANCELLED", "Action cancelled by user.")
+        PilotBus.update { it.copy(phase = AgentPhase.LISTENING) }
+        speechManager.speak("Cancelled.")
+        updateNotification("Listening hands-free…")
+    }
+
+    private fun clearConfirmationState() {
+        pendingConfirmStep = null
+        pendingSteps = emptyList()
+        PilotBus.update { it.copy(pendingConfirmPrompt = null) }
+    }
+
+    private fun launchGoal(goal: String) {
+        queueJob?.cancel()
+        clearConfirmationState()
+        pendingGoalLabel = goal
         PilotBus.clearSteps()
         PilotBus.update {
             it.copy(
@@ -338,151 +325,356 @@ class VoiceAgentService : Service() {
                 errorMessage = null,
             )
         }
-        updateNotification("Operating: $goal")
+        updateNotification("Running: $goal")
 
-        agentJob = scope.launch {
-            val history = mutableListOf<String>()
-            val currentSettings: PilotSettings = settingsStore.settings.first()
-            try {
-                for (step in 1..MAX_AGENT_STEPS) {
-                    if (paused) break
-                    val capture = acc.captureScreen()
-                    PilotBus.update {
-                        it.copy(
-                            phase = AgentPhase.THINKING,
-                            currentAppPackage = capture.packageName,
-                        )
-                    }
-
-                    val decision = planner.nextAction(
-                        goal = goal,
-                        currentPackage = capture.packageName,
-                        screenElementsText = capture.compactText,
-                        historySteps = history,
-                        preferredWhatsApp = currentSettings.preferredWhatsApp,
-                        requireDestructiveConfirm = currentSettings.confirmBeforeExecuting,
-                    )
-
-                    val stepNote = "${decision.action.name}: ${decision.reason.ifBlank { decision.spokenMessage }}"
-                    history.add(stepNote)
-                    PilotBus.appendStep(decision.action.name, decision.reason.ifBlank { decision.spokenMessage })
-
-                    if (decision.spokenMessage.isNotBlank() && currentSettings.spokenFeedbackEnabled) {
-                        PilotBus.update { it.copy(lastSpoken = decision.spokenMessage) }
-                        if (decision.action in listOf(ScreenActionKind.DONE, ScreenActionKind.FAIL, ScreenActionKind.ASK_CONFIRM)) {
-                            speechManager.speak(decision.spokenMessage)
-                        }
-                    }
-
-                    PilotBus.update { it.copy(phase = AgentPhase.ACTING) }
-                    when (decision.action) {
-                        ScreenActionKind.OPEN_APP -> {
-                            val pkg = intentExecutor.resolvePackageForName(
-                                decision.targetPackage,
-                                currentSettings.preferredWhatsApp,
-                            )
-                            val ok = acc.openApp(pkg)
-                            if (!ok) {
-                                PilotBus.update {
-                                    it.copy(phase = AgentPhase.ERROR, errorMessage = "App not installed: $pkg")
-                                }
-                                speechManager.speak("That app is not installed.")
-                                return@launch
-                            }
-                            delay(1300L)
-                        }
-                        ScreenActionKind.CLICK -> {
-                            acc.clickNode(decision.targetIndex)
-                            delay(950L)
-                        }
-                        ScreenActionKind.LONG_PRESS -> {
-                            acc.longPressNode(decision.targetIndex)
-                            delay(900L)
-                        }
-                        ScreenActionKind.TYPE_TEXT -> {
-                            acc.typeText(decision.targetIndex, decision.textToType)
-                            delay(850L)
-                        }
-                        ScreenActionKind.SCROLL_DOWN -> {
-                            acc.scrollDown()
-                            delay(850L)
-                        }
-                        ScreenActionKind.SCROLL_UP -> {
-                            acc.scrollUp()
-                            delay(850L)
-                        }
-                        ScreenActionKind.BACK -> {
-                            acc.pressBack()
-                            delay(700L)
-                        }
-                        ScreenActionKind.HOME -> {
-                            acc.pressHome()
-                            delay(700L)
-                        }
-                        ScreenActionKind.WAIT -> {
-                            delay(1200L)
-                        }
-                        ScreenActionKind.ASK_CONFIRM -> {
-                            pendingConfirmIndex = decision.targetIndex
-                            pendingConfirmGoal = goal
-                            PilotBus.update {
-                                it.copy(
-                                    phase = AgentPhase.WAITING_CONFIRM,
-                                    pendingConfirmPrompt = decision.spokenMessage.ifBlank { "Say \"Confirm\" to complete this action." }
-                                )
-                            }
-                            updateNotification("Waiting for voice confirm…")
-                            speechManager.setContinuousMode(true)
-                            speechManager.startListening()
-                            return@launch
-                        }
-                        ScreenActionKind.DONE -> {
-                            PilotBus.update { it.copy(phase = AgentPhase.DONE) }
-                            updateNotification("Done: $goal")
-                            return@launch
-                        }
-                        ScreenActionKind.FAIL -> {
-                            PilotBus.update {
-                                it.copy(
-                                    phase = AgentPhase.ERROR,
-                                    errorMessage = decision.spokenMessage.ifBlank { decision.reason }
-                                )
-                            }
-                            updateNotification("Stopped: ${decision.reason}")
-                            return@launch
-                        }
-                    }
-                }
-                PilotBus.update {
-                    it.copy(phase = AgentPhase.ERROR, errorMessage = "Reached step limit before finishing.")
-                }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                Log.e(TAG, "Agent loop error", e)
-                PilotBus.update {
-                    it.copy(
-                        phase = AgentPhase.ERROR,
-                        errorMessage = e.localizedMessage ?: "Agent encountered an error."
+        queueJob = scope.launch {
+            val settings = settingsStore.settings.first()
+            val plan = ConversationalPlanner.parse(
+                rawUtterance = goal,
+                preferredWhatsApp = settings.preferredWhatsApp,
+                session = PilotBus.agentState.value.session,
+            )
+            plan.updatedContextHint?.let { hint ->
+                PilotBus.updateSession { current ->
+                    current.copy(
+                        lastOpenedApp = hint.lastOpenedApp.ifBlank { current.lastOpenedApp },
+                        lastSearchQuery = hint.lastSearchQuery.ifBlank { current.lastSearchQuery },
+                        lastContactName = hint.lastContactName.ifBlank { current.lastContactName },
                     )
                 }
-                speechManager.speak("Something went wrong. Stopping.")
             }
+            if (plan.steps.isEmpty()) {
+                speechManager.speak("Sorry, I didn't understand that command.")
+                PilotBus.update { it.copy(phase = AgentPhase.LISTENING) }
+                return@launch
+            }
+            runQueue(goal, plan.steps, settings)
+        }
+    }
+
+    private suspend fun runQueue(goal: String, steps: List<VoiceActionStep>, settings: PilotSettings) {
+        try {
+            val history = mutableListOf<String>()
+            for ((index, step) in steps.withIndex()) {
+                if (paused) break
+
+                // Safety gate for destructive/high-impact actions
+                if (step.isDestructive && settings.confirmBeforeExecuting) {
+                    pendingConfirmStep = step
+                    pendingSteps = steps.drop(index + 1)
+                    val prompt = step.confirmPrompt.ifBlank {
+                        "Confirm ${step.description}? Say confirm or cancel."
+                    }
+                    PilotBus.appendStep("CONFIRM_GATE", prompt)
+                    PilotBus.update {
+                        it.copy(phase = AgentPhase.WAITING_CONFIRM, pendingConfirmPrompt = prompt)
+                    }
+                    updateNotification("Confirm: ${step.description}")
+                    speechManager.speak(prompt)
+                    speechManager.startListening()
+                    return
+                }
+
+                PilotBus.update { it.copy(phase = AgentPhase.ACTING) }
+                val ok = executeSingleStep(step, settings, skipConfirm = false)
+                history.add("${step.type.name}: ${step.description} -> ${if (ok) "ok" else "miss"}")
+                PilotBus.appendStep(step.type.name, if (ok) step.description else "Retrying/skipped: ${step.description}")
+
+                // Optional user-supplied free-tier API key fallback if step failed
+                if (!ok && settings.optionalApiKey.isNotBlank()) {
+                    val acc = VoxPilotAccessibilityService.instance
+                    if (acc != null) {
+                        val cap = acc.captureScreen()
+                        val decision = optionalAi.nextAction(
+                            goal = goal,
+                            currentPackage = cap.packageName,
+                            screenElementsText = cap.compactText,
+                            historySteps = history,
+                            preferredWhatsApp = settings.preferredWhatsApp,
+                            requireDestructiveConfirm = settings.confirmBeforeExecuting,
+                            optionalApiKey = settings.optionalApiKey,
+                        )
+                        if (decision != null) {
+                            runOptionalDecision(acc, decision)
+                        }
+                    }
+                }
+
+                delay(if (step.type == VoiceStepType.OPEN_APP) 1100L else 550L)
+            }
+
+            PilotBus.update { it.copy(phase = AgentPhase.DONE) }
+            updateNotification("Done: $goal")
+            if (settings.spokenFeedbackEnabled) {
+                speechManager.speak("Done.")
+            }
+            resumeListeningIfEnabled(settings)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.e(TAG, "Queue execution error", e)
+            PilotBus.update {
+                it.copy(
+                    phase = AgentPhase.ERROR,
+                    errorMessage = e.localizedMessage ?: "Error running voice command.",
+                )
+            }
+            speechManager.speak("Something went wrong.")
+            resumeListeningIfEnabled(settings)
+        }
+    }
+
+    private suspend fun executeSingleStep(
+        step: VoiceActionStep,
+        settings: PilotSettings,
+        skipConfirm: Boolean,
+    ): Boolean {
+        val acc = VoxPilotAccessibilityService.instance
+
+        return when (step.type) {
+            // Hardware / System (works even without AccessibilityService!)
+            VoiceStepType.TOGGLE_FLASHLIGHT -> {
+                val msg = deviceController.setFlashlight(step.target)
+                speechManager.speak(msg)
+                true
+            }
+            VoiceStepType.ADJUST_VOLUME -> {
+                val msg = deviceController.adjustVolume(step.target)
+                speechManager.speak(msg)
+                true
+            }
+            VoiceStepType.ADJUST_BRIGHTNESS -> {
+                if (step.target == "settings") deviceController.openSettingsScreen("DISPLAY")
+                else deviceController.openSettingsScreen("DISPLAY")
+                true
+            }
+            VoiceStepType.MEDIA_CONTROL -> {
+                val msg = deviceController.dispatchMedia(step.target)
+                speechManager.speak(msg)
+                true
+            }
+            VoiceStepType.OPEN_SETTINGS -> deviceController.openSettingsScreen(step.target)
+            VoiceStepType.SET_TIMER -> {
+                val intent = Intent(AlarmClock.ACTION_SET_TIMER).apply {
+                    putExtra(AlarmClock.EXTRA_LENGTH, step.count.coerceAtLeast(10))
+                    putExtra(AlarmClock.EXTRA_MESSAGE, step.text)
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                runCatching { startActivity(intent); true }.getOrDefault(false)
+            }
+            VoiceStepType.SET_ALARM -> {
+                val h = step.text.substringBefore(":").toIntOrNull() ?: 7
+                val m = step.text.substringAfter(":").toIntOrNull() ?: 0
+                val intent = Intent(AlarmClock.ACTION_SET_ALARM).apply {
+                    putExtra(AlarmClock.EXTRA_HOUR, h)
+                    putExtra(AlarmClock.EXTRA_MINUTES, m)
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                runCatching { startActivity(intent); true }.getOrDefault(false)
+            }
+            VoiceStepType.DIAL_NUMBER -> {
+                val intent = Intent(Intent.ACTION_DIAL, Uri.parse("tel:${Uri.encode(step.target.filter { it.isDigit() || it == '+' })}")).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                runCatching { startActivity(intent); true }.getOrDefault(false)
+            }
+            VoiceStepType.COMPOSE_EMAIL -> {
+                val intent = Intent(Intent.ACTION_SENDTO, Uri.parse("mailto:${Uri.encode(step.target)}")).apply {
+                    if (step.text.isNotBlank()) putExtra(Intent.EXTRA_TEXT, step.text)
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                runCatching { startActivity(intent); true }.getOrDefault(false)
+            }
+            VoiceStepType.OPEN_URL -> {
+                val url = if (step.target.startsWith("http")) step.target else "https://${step.target}"
+                runCatching {
+                    startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                    true
+                }.getOrDefault(false)
+            }
+            VoiceStepType.WEB_SEARCH -> {
+                val url = "https://www.google.com/search?q=${Uri.encode(step.text)}"
+                runCatching {
+                    startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                    true
+                }.getOrDefault(false)
+            }
+            VoiceStepType.OPEN_APP -> {
+                val resolvedPkg = acc?.resolveInstalledAppPackage(step.target, settings.preferredWhatsApp)
+                    ?.ifBlank { intentExecutor.resolvePackageForName(step.target, settings.preferredWhatsApp) }
+                    ?: intentExecutor.resolvePackageForName(step.target, settings.preferredWhatsApp)
+
+                val launched = if (acc != null) acc.openApp(resolvedPkg) else {
+                    packageManager.getLaunchIntentForPackage(resolvedPkg)?.let {
+                        startActivity(it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                        true
+                    } ?: false
+                }
+                if (launched) {
+                    PilotBus.updateSession { it.copy(lastOpenedApp = step.target, lastOpenedPackage = resolvedPkg) }
+                    // Wait for target app window to become active
+                    if (acc != null) {
+                        waitForPackage(resolvedPkg, timeoutMs = 4000L)
+                    }
+                    true
+                } else {
+                    speechManager.speak("${step.target} is not installed.")
+                    false
+                }
+            }
+            VoiceStepType.WAIT -> {
+                delay(step.count.toLong().coerceIn(300L, 4000L))
+                true
+            }
+            VoiceStepType.SPEAK_REPLY -> {
+                speechManager.speak(step.text)
+                true
+            }
+
+            // Accessibility UI Actions
+            else -> {
+                if (acc == null) {
+                    val msg = "Enable VoxPilot in Android Accessibility Settings to operate apps."
+                    PilotBus.update { it.copy(errorMessage = msg, phase = AgentPhase.ERROR) }
+                    speechManager.speak("Please enable VoxPilot Voice Control in Accessibility Settings.")
+                    return false
+                }
+                executeAccessibilityStep(acc, step)
+            }
+        }
+    }
+
+    private suspend fun executeAccessibilityStep(
+        acc: VoxPilotAccessibilityService,
+        step: VoiceActionStep,
+    ): Boolean {
+        return when (step.type) {
+            VoiceStepType.GLOBAL_HOME -> acc.pressHome()
+            VoiceStepType.GLOBAL_BACK -> acc.pressBack()
+            VoiceStepType.GLOBAL_RECENTS -> acc.openRecents()
+            VoiceStepType.GLOBAL_NOTIFICATIONS -> acc.openNotifications()
+            VoiceStepType.GLOBAL_QUICK_SETTINGS -> acc.openQuickSettings()
+            VoiceStepType.GLOBAL_LOCK_SCREEN -> acc.lockScreen()
+            VoiceStepType.DISMISS_DIALOG -> acc.dismissDialog()
+            VoiceStepType.READ_SCREEN -> {
+                speechManager.speak(acc.readScreenTextSummary())
+                true
+            }
+            VoiceStepType.CLICK_TEXT -> retryUntil { acc.clickByText(step.target) }
+            VoiceStepType.CLICK_ORDINAL -> acc.clickByOrdinal(step.count)
+            VoiceStepType.LONG_PRESS_TEXT -> retryUntil { acc.longPressByText(step.target) }
+            VoiceStepType.DOUBLE_TAP_TEXT -> retryUntil { acc.doubleTapByText(step.target) }
+            VoiceStepType.TAP_COORDS -> acc.tapAt(step.x, step.y)
+            VoiceStepType.SELECT_FIRST_N -> acc.selectFirstNItems(step.count) > 0
+            VoiceStepType.SELECT_ALL -> acc.clickByText("Select all") || acc.clickByText("All")
+            VoiceStepType.SCROLL_DOWN -> acc.scrollDown()
+            VoiceStepType.SCROLL_UP -> acc.scrollUp()
+            VoiceStepType.SCROLL_LEFT -> acc.scrollLeft()
+            VoiceStepType.SCROLL_RIGHT -> acc.scrollRight()
+            VoiceStepType.SCROLL_TO_TEXT -> acc.scrollUntilVisible(step.target, maxScrolls = 6)
+            VoiceStepType.SWIPE -> acc.swipeDirection(step.target)
+            VoiceStepType.ZOOM_IN -> acc.pinchZoom(zoomIn = true)
+            VoiceStepType.ZOOM_OUT -> acc.pinchZoom(zoomIn = false)
+            VoiceStepType.FOCUS_INPUT -> acc.focusSearchOrInput(step.target)
+            VoiceStepType.TYPE_TEXT -> retryUntil { acc.typeIntoFocusedOrFirst(step.text, append = false) }
+            VoiceStepType.APPEND_TEXT -> acc.typeIntoFocusedOrFirst(step.text, append = true)
+            VoiceStepType.CLEAR_FIELD -> acc.clearFocusedOrFirstField()
+            VoiceStepType.SEARCH_IN_APP -> {
+                // Tap Search icon/bar if no editable field is visible yet
+                if (!acc.focusSearchOrInput("search")) {
+                    acc.clickByText("Search")
+                    delay(450L)
+                }
+                delay(350L)
+                val typed = retryUntil { acc.typeIntoFocusedOrFirst(step.text, append = false) }
+                if (typed) {
+                    delay(350L)
+                    acc.pressSendOrImeEnter()
+                }
+                typed
+            }
+            VoiceStepType.PRESS_SEND -> retryUntil { acc.pressSendOrImeEnter() || acc.clickByText("Send") }
+            VoiceStepType.DELETE_ALL -> {
+                val tapped = acc.clickByText("Delete all") || acc.clickByText("Empty trash") || acc.clickByText("Delete")
+                if (tapped) {
+                    delay(500L)
+                    acc.clickByText("Delete") || acc.clickByText("Confirm") || acc.clickByText("OK")
+                }
+                tapped
+            }
+            VoiceStepType.EMPTY_TRASH -> {
+                val tapped = acc.clickByText("Empty trash") || acc.clickByText("Empty bin") || acc.clickByText("Empty")
+                if (tapped) {
+                    delay(500L)
+                    acc.clickByText("Empty") || acc.clickByText("Delete") || acc.clickByText("Confirm")
+                }
+                tapped
+            }
+            VoiceStepType.DELETE_TARGET -> {
+                val tapped = acc.clickByText("Delete") || acc.clickByText("Remove") ||
+                    (step.target.isNotBlank() && acc.longPressByText(step.target))
+                if (tapped) {
+                    delay(500L)
+                    acc.clickByText("Delete") || acc.clickByText("Delete chat") || acc.clickByText("OK")
+                }
+                tapped
+            }
+            else -> false
+        }
+    }
+
+    private suspend fun runOptionalDecision(
+        acc: VoxPilotAccessibilityService,
+        decision: com.example.ai.ScreenStepDecision,
+    ) {
+        when (decision.action) {
+            ScreenActionKind.CLICK -> acc.clickNode(decision.targetIndex)
+            ScreenActionKind.LONG_PRESS -> acc.longPressNode(decision.targetIndex)
+            ScreenActionKind.TYPE_TEXT -> acc.typeText(decision.targetIndex, decision.textToType)
+            ScreenActionKind.SCROLL_DOWN -> acc.scrollDown()
+            ScreenActionKind.SCROLL_UP -> acc.scrollUp()
+            ScreenActionKind.BACK -> acc.pressBack()
+            ScreenActionKind.HOME -> acc.pressHome()
+            ScreenActionKind.OPEN_APP -> acc.openApp(decision.targetPackage)
+            else -> Unit
+        }
+    }
+
+    private suspend fun waitForPackage(targetPkg: String, timeoutMs: Long) {
+        if (targetPkg.isBlank()) return
+        val end = System.currentTimeMillis() + timeoutMs
+        while (System.currentTimeMillis() < end) {
+            val cur = PilotBus.agentState.value.currentAppPackage
+            if (cur.equals(targetPkg, ignoreCase = true)) return
+            delay(250L)
+        }
+    }
+
+    private suspend fun retryUntil(attempts: Int = 4, delayMs: Long = 500L, block: () -> Boolean): Boolean {
+        repeat(attempts) {
+            if (block()) return true
+            delay(delayMs)
+        }
+        return false
+    }
+
+    private fun resumeListeningIfEnabled(settings: PilotSettings) {
+        if (!paused && settings.continuousHiddenListening) {
+            speechManager.setContinuousMode(true)
+            speechManager.startListening()
         }
     }
 
     @SuppressLint("ClickableViewAccessibility")
     private fun ensureOverlay() {
-        if (overlayView != null) return
-        if (!Settings.canDrawOverlays(this)) return
-
+        if (overlayView != null || !Settings.canDrawOverlays(this)) return
         val wm = getSystemService(WINDOW_SERVICE) as WindowManager
         windowManager = wm
 
         val pill = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(30, 18, 24, 18)
+            setPadding(28, 16, 22, 16)
             background = GradientDrawable().apply {
                 shape = GradientDrawable.RECTANGLE
                 cornerRadius = 60f
@@ -490,17 +682,15 @@ class VoiceAgentService : Service() {
                 setStroke(3, Color.parseColor("#FF2DD4BF"))
             }
         }
-
         val dot = View(this).apply {
-            layoutParams = LinearLayout.LayoutParams(22, 22).apply { rightMargin = 16 }
+            layoutParams = LinearLayout.LayoutParams(20, 20).apply { rightMargin = 14 }
             background = GradientDrawable().apply {
                 shape = GradientDrawable.OVAL
                 setColor(Color.parseColor("#FF2DD4BF"))
             }
         }
-
         val label = TextView(this).apply {
-            text = "VoxPilot Listening"
+            text = "Listening…"
             textSize = 12f
             setTextColor(Color.parseColor("#FFF1F5F9"))
             maxLines = 1
@@ -511,13 +701,15 @@ class VoiceAgentService : Service() {
             text = "✕"
             textSize = 14f
             setTextColor(Color.parseColor("#FFFB7185"))
-            setPadding(24, 0, 8, 0)
+            setPadding(20, 0, 6, 0)
             setOnClickListener { stopSelfClean() }
         }
-
         pill.addView(dot)
         pill.addView(label)
         pill.addView(stopBtn)
+        pill.setOnClickListener {
+            startService(Intent(this, VoiceAgentService::class.java).apply { action = ACTION_LISTEN_NOW })
+        }
 
         val type = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
@@ -531,14 +723,13 @@ class VoiceAgentService : Service() {
             WindowManager.LayoutParams.WRAP_CONTENT,
             type,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
-            PixelFormat.TRANSLUCENT
+            PixelFormat.TRANSLUCENT,
         ).apply {
             gravity = Gravity.TOP or Gravity.END
             x = 24
             y = 148
         }
 
-        // Draggable pill
         var initialX = 0
         var initialY = 0
         var touchX = 0f
@@ -567,9 +758,7 @@ class VoiceAgentService : Service() {
             val s = PilotBus.agentState.value
             pill.visibility = if (s.isAppInForeground || s.isSystemVoiceOpen) View.GONE else View.VISIBLE
             overlayView = pill
-        }.onFailure {
-            Log.w(TAG, "Unable to show overlay pill", it)
-        }
+        }.onFailure { Log.w(TAG, "Overlay skipped", it) }
     }
 
     private fun refreshOverlayText() {
@@ -578,103 +767,92 @@ class VoiceAgentService : Service() {
         pill?.visibility = if (s.isAppInForeground || s.isSystemVoiceOpen) View.GONE else View.VISIBLE
         val label = overlayStatusText ?: return
         label.text = when (s.phase) {
-            AgentPhase.LISTENING -> if (s.lastTranscript.isNotBlank()) s.lastTranscript.take(22) else "Listening…"
-            AgentPhase.THINKING -> "Planning step…"
-            AgentPhase.ACTING -> "Operating phone…"
-            AgentPhase.WAITING_CONFIRM -> "Say 'Confirm'"
+            AgentPhase.LISTENING -> if (s.lastTranscript.isNotBlank()) s.lastTranscript.take(20) else "Listening…"
+            AgentPhase.THINKING -> "Planning…"
+            AgentPhase.ACTING -> "Operating…"
+            AgentPhase.WAITING_CONFIRM -> "Confirm?"
             AgentPhase.PAUSED -> "Paused"
             AgentPhase.DONE -> "Done ✓"
             AgentPhase.ERROR -> "Error"
-            AgentPhase.IDLE -> "VoxPilot"
+            AgentPhase.IDLE -> "Hidden Pilot"
         }
     }
 
     private fun removeOverlay() {
-        val view = overlayView
-        if (view != null) {
-            runCatching { windowManager?.removeView(view) }
-            overlayView = null
-            overlayStatusText = null
-        }
+        overlayView?.let { runCatching { windowManager?.removeView(it) } }
+        overlayView = null
+        overlayStatusText = null
     }
 
     private fun stopSelfClean() {
-        agentJob?.cancel()
+        queueJob?.cancel()
+        clearConfirmationState()
         speechManager.setContinuousMode(false)
         speechManager.stopListening()
         removeOverlay()
         PilotBus.update {
-            it.copy(
-                isServiceRunning = false,
-                phase = AgentPhase.IDLE,
-                pendingConfirmPrompt = null,
-            )
+            it.copy(isServiceRunning = false, isPaused = false, phase = AgentPhase.IDLE, pendingConfirmPrompt = null)
         }
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()
     }
 
-    private fun createNotificationChannel() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val manager = getSystemService(NotificationManager::class.java)
-            val channel = NotificationChannel(
-                CHANNEL_ID,
-                "VoxPilot Background Voice Agent",
-                NotificationManager.IMPORTANCE_LOW
-            ).apply {
-                description = "Keeps VoxPilot listening hands-free over other apps"
-            }
-            manager?.createNotificationChannel(channel)
-        }
-    }
-
     private fun buildNotification(text: String): Notification {
         val openApp = PendingIntent.getActivity(
-            this,
-            0,
-            Intent(this, MainActivity::class.java),
+            this, 0, Intent(this, MainActivity::class.java),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
         val stopIntent = PendingIntent.getService(
-            this,
-            1,
-            Intent(this, VoiceAgentService::class.java).apply { action = ACTION_STOP },
+            this, 1, Intent(this, VoiceAgentService::class.java).apply { action = ACTION_STOP },
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
         val pauseIntent = PendingIntent.getService(
-            this,
-            2,
-            Intent(this, VoiceAgentService::class.java).apply { action = ACTION_PAUSE_TOGGLE },
+            this, 2, Intent(this, VoiceAgentService::class.java).apply { action = ACTION_PAUSE_TOGGLE },
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+        val listenIntent = PendingIntent.getService(
+            this, 3, Intent(this, VoiceAgentService::class.java).apply { action = ACTION_LISTEN_NOW },
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
 
-        return NotificationCompat.Builder(this, CHANNEL_ID)
+        val builder = NotificationCompat.Builder(this, VoxPilotApplication.AGENT_CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_stat_voxpilot)
-            .setContentTitle("VoxPilot Active")
+            .setContentTitle("VoxPilot Hidden Pilot")
             .setContentText(text)
             .setOngoing(true)
             .setContentIntent(openApp)
-            .addAction(0, if (paused) "Resume" else "Pause", pauseIntent)
-            .addAction(0, "Stop", stopIntent)
-            .build()
+
+        if (pendingConfirmStep != null) {
+            val confirmIntent = PendingIntent.getService(
+                this, 4, Intent(this, VoiceAgentService::class.java).apply { action = ACTION_CONFIRM_PENDING },
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            )
+            val cancelIntent = PendingIntent.getService(
+                this, 5, Intent(this, VoiceAgentService::class.java).apply { action = ACTION_CANCEL_PENDING },
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            )
+            builder.addAction(0, "Confirm", confirmIntent)
+            builder.addAction(0, "Cancel", cancelIntent)
+            builder.addAction(0, "Stop", stopIntent)
+        } else {
+            builder.addAction(0, "Listen", listenIntent)
+            builder.addAction(0, if (paused) "Resume" else "Pause", pauseIntent)
+            builder.addAction(0, "Stop", stopIntent)
+        }
+        return builder.build()
     }
 
     private fun startForegroundCompat(text: String) {
         val notif = buildNotification(text)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            ServiceCompat.startForeground(
-                this,
-                NOTIF_ID,
-                notif,
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
-            )
+            ServiceCompat.startForeground(this, NOTIF_ID, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
         } else {
             startForeground(NOTIF_ID, notif)
         }
     }
 
     private fun updateNotification(text: String) {
-        val manager = getSystemService(NotificationManager::class.java)
+        val manager = getSystemService(android.app.NotificationManager::class.java)
         manager?.notify(NOTIF_ID, buildNotification(text))
     }
 
@@ -683,9 +861,9 @@ class VoiceAgentService : Service() {
     override fun onDestroy() {
         super.onDestroy()
         removeOverlay()
-        agentJob?.cancel()
+        queueJob?.cancel()
         speechManager.release()
         scope.cancel()
-        PilotBus.update { it.copy(isServiceRunning = false, phase = AgentPhase.IDLE) }
+        PilotBus.update { it.copy(isServiceRunning = false, isPaused = false, phase = AgentPhase.IDLE) }
     }
 }

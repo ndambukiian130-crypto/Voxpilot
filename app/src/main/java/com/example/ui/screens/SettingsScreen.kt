@@ -19,13 +19,18 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.RadioButtonUnchecked
 import androidx.compose.material.icons.rounded.Shield
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
@@ -34,10 +39,15 @@ import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.model.DetectedApp
@@ -74,8 +84,11 @@ fun SettingsScreen(
     onToggleConfirmBefore: (Boolean) -> Unit,
     onToggleAutoLaunchSafe: (Boolean) -> Unit,
     onSelectPreferredWhatsApp: (PreferredWhatsApp) -> Unit,
+    onToggleContinuousHidden: (Boolean) -> Unit = {},
+    onSaveOptionalApiKey: (String) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
+    var apiKeyDraft by remember(settings.optionalApiKey) { mutableStateOf(settings.optionalApiKey) }
     Box(
         modifier = modifier
             .fillMaxSize()
@@ -244,6 +257,94 @@ fun SettingsScreen(
                             onCheckedChange = onToggleAutoLaunchSafe,
                             testTag = "setting_auto_safe_switch",
                         )
+                        HorizontalDivider(
+                            color = GraphiteElevated,
+                            modifier = Modifier.padding(vertical = 10.dp),
+                        )
+                        SettingSwitchRow(
+                            title = stringResource(R.string.settings_continuous_hidden_title),
+                            description = stringResource(R.string.settings_continuous_hidden_desc),
+                            checked = settings.continuousHiddenListening,
+                            onCheckedChange = onToggleContinuousHidden,
+                            testTag = "setting_continuous_hidden_switch",
+                        )
+                    }
+                }
+            }
+
+            // Optional BYO Free-Tier AI API Key (Zero Firebase)
+            item {
+                SectionLabel(stringResource(R.string.settings_section_optional_ai))
+                Spacer(modifier = Modifier.height(8.dp))
+                Surface(
+                    shape = MaterialTheme.shapes.large,
+                    color = GraphiteCard,
+                    border = BorderStroke(1.dp, GraphiteStroke),
+                ) {
+                    Column(modifier = Modifier.padding(16.dp)) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Key,
+                                contentDescription = null,
+                                tint = ElectricTeal,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Text(
+                                text = stringResource(R.string.settings_optional_ai_title),
+                                style = MaterialTheme.typography.titleSmall,
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                        }
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            text = stringResource(R.string.settings_optional_ai_desc),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Spacer(modifier = Modifier.height(10.dp))
+                        OutlinedTextField(
+                            value = apiKeyDraft,
+                            onValueChange = { apiKeyDraft = it },
+                            label = { Text(stringResource(R.string.settings_optional_ai_hint)) },
+                            singleLine = true,
+                            visualTransformation = PasswordVisualTransformation(),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("optional_api_key_input"),
+                        )
+                        Spacer(modifier = Modifier.height(10.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Button(
+                                onClick = { onSaveOptionalApiKey(apiKeyDraft.trim()) },
+                                shape = RoundedCornerShape(12.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = ElectricTeal,
+                                    contentColor = ObsidianBg,
+                                ),
+                                modifier = Modifier
+                                    .height(48.dp)
+                                    .testTag("save_api_key_button"),
+                            ) {
+                                Text(stringResource(R.string.routines_save))
+                            }
+                            if (settings.optionalApiKey.isNotBlank() || apiKeyDraft.isNotBlank()) {
+                                OutlinedButton(
+                                    onClick = {
+                                        apiKeyDraft = ""
+                                        onSaveOptionalApiKey("")
+                                    },
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier
+                                        .height(48.dp)
+                                        .testTag("clear_api_key_button"),
+                                ) {
+                                    Text(stringResource(R.string.history_clear_all))
+                                }
+                            }
+                        }
                     }
                 }
             }

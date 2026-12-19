@@ -14,9 +14,26 @@ data class ScreenNodeSnapshot(
     val isLongClickable: Boolean,
     val isEditable: Boolean,
     val isScrollable: Boolean,
+    val isCheckable: Boolean = false,
+    val isChecked: Boolean = false,
     val centerX: Int,
     val centerY: Int,
-    val topY: Int,
+    val leftX: Int = 0,
+    val topY: Int = 0,
+    val rightX: Int = 0,
+    val bottomY: Int = 0,
+) {
+    val combinedText: String
+        get() = listOf(label, contentDescription).filter { it.isNotBlank() }.joinToString(" ").trim()
+}
+
+data class SessionContext(
+    val lastOpenedApp: String = "",
+    val lastOpenedPackage: String = "",
+    val lastSearchQuery: String = "",
+    val lastContactName: String = "",
+    val lastFocusedFieldHint: String = "",
+    val lastActionSummary: String = "",
 )
 
 data class ScreenCapture(
@@ -50,6 +67,7 @@ data class LiveAgentState(
     val isAccessibilityConnected: Boolean = false,
     val isAppInForeground: Boolean = true,
     val isSystemVoiceOpen: Boolean = false,
+    val isPaused: Boolean = false,
     val phase: AgentPhase = AgentPhase.IDLE,
     val activeGoal: String = "",
     val currentAppPackage: String = "",
@@ -59,6 +77,7 @@ data class LiveAgentState(
     val steps: List<AgentStepEntry> = emptyList(),
     val errorMessage: String? = null,
     val rmsDb: Float = 0f,
+    val session: SessionContext = SessionContext(),
 )
 
 object PilotBus {
@@ -69,6 +88,12 @@ object PilotBus {
         _agentState.value = transform(_agentState.value)
     }
 
+    fun updateSession(transform: (SessionContext) -> SessionContext) {
+        _agentState.value = _agentState.value.let { current ->
+            current.copy(session = transform(current.session))
+        }
+    }
+
     fun appendStep(action: String, description: String) {
         _agentState.value = _agentState.value.let { current ->
             val nextNum = (current.steps.lastOrNull()?.stepNumber ?: 0) + 1
@@ -77,12 +102,16 @@ object PilotBus {
                     stepNumber = nextNum,
                     action = action,
                     description = description,
-                )).takeLast(16)
+                )).takeLast(20)
             )
         }
     }
 
     fun clearSteps() {
-        _agentState.value = _agentState.value.copy(steps = emptyList(), errorMessage = null, pendingConfirmPrompt = null)
+        _agentState.value = _agentState.value.copy(
+            steps = emptyList(),
+            errorMessage = null,
+            pendingConfirmPrompt = null,
+        )
     }
 }

@@ -91,13 +91,19 @@
     <string name="settings_installed">Installed</string>
     <string name="settings_not_installed">Not found</string>
     <string name="settings_section_about">Mode &amp; Transparency</string>
-    <string name="settings_mode_title">Full Voice Automation Mode</string>
-    <string name="settings_mode_desc">VoxPilot uses Android AccessibilityService, foreground microphone listening, and an optional floating pill to operate apps hands-free by voice. Apps using AccessibilityService are not eligible for the Google Play Creator Program.</string>
-    <string name="settings_about_version">VoxPilot 1.0</string>
+    <string name="settings_mode_title">$0 Offline-First Mode (Zero Firebase)</string>
+    <string name="settings_mode_desc">VoxPilot uses on-device SpeechRecognizer, TextToSpeech, Android AccessibilityService, a foreground microphone service, and an optional floating pill—with zero Firebase dependencies. Optional BYO API keys stay strictly on this device. Apps using AccessibilityService are for direct APK install and are not eligible for the Google Play Creator Program.</string>
+    <string name="settings_about_version">VoxPilot 2.0 (Zero-Firebase)</string>
+    <string name="settings_continuous_hidden_title">Continuous hidden listening</string>
+    <string name="settings_continuous_hidden_desc">Keep listening automatically in the background (off = push-to-listen from notification or floating pill)</string>
+    <string name="settings_section_optional_ai">Optional AI Fallback ($0 Default)</string>
+    <string name="settings_optional_ai_title">BYO Free-Tier Gemini API Key</string>
+    <string name="settings_optional_ai_desc">Leave blank for 100% offline local parsing. Paste your own key only if you want optional smart screen fallback.</string>
+    <string name="settings_optional_ai_hint">Paste API key (stored locally)</string>
 
     <!-- Accessibility & Hidden Pilot -->
     <string name="accessibility_service_label">VoxPilot Voice Control</string>
-    <string name="accessibility_service_description">Allows VoxPilot to read visible controls and perform taps, long-presses, typing, and scrolling in response to your voice commands.</string>
+    <string name="accessibility_service_description">Allows VoxPilot to read visible controls and perform taps, long-presses, typing, gestures, multi-select, and scrolling in response to your voice commands.</string>
     <string name="pilot_hidden_start">Start Hidden Pilot</string>
     <string name="pilot_hidden_stop">Stop Hidden Pilot</string>
     <string name="pilot_accessibility_on">Pilot On</string>
@@ -106,11 +112,11 @@
     <string name="voice_system_mic">System Voice</string>
     <string name="settings_section_permissions">System Permissions</string>
     <string name="settings_perm_accessibility">Accessibility Control</string>
-    <string name="settings_perm_accessibility_desc">Read screens, tap buttons, long-press chats, and scroll hands-free</string>
+    <string name="settings_perm_accessibility_desc">Read screens, tap buttons, long-press chats, select multiple items, and scroll hands-free</string>
     <string name="settings_perm_overlay">Floating Status Pill</string>
     <string name="settings_perm_overlay_desc">Keep a tiny draggable mic badge visible over WhatsApp &amp; other apps</string>
     <string name="settings_perm_mic">Microphone</string>
     <string name="settings_perm_mic_desc">Capture spoken commands in foreground and hidden mode</string>
     <string name="settings_perm_notifications">Foreground Notification</string>
-    <string name="settings_perm_notifications_desc">Show active status with Pause and Stop controls</string>
+    <string name="settings_perm_notifications_desc">Show active status with Listen, Pause, Confirm, Cancel, and Stop controls</string>
 </resources>

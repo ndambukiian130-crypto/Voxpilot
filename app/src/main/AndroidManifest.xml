@@ -21,6 +21,9 @@
         <package android:name="com.google.android.gm" />
         <package android:name="com.google.android.youtube" />
         <package android:name="com.google.android.apps.maps" />
+        <package android:name="com.google.android.apps.photos" />
+        <package android:name="com.sec.android.gallery3d" />
+        <package android:name="com.google.android.apps.bard" />
         <package android:name="com.android.chrome" />
         <package android:name="com.instagram.android" />
         <package android:name="com.spotify.music" />
@@ -31,10 +34,16 @@
         <package android:name="com.google.android.calendar" />
         <package android:name="com.google.android.contacts" />
         <package android:name="com.google.android.apps.nbu.files" />
+        <package android:name="com.google.android.calculator" />
+        <package android:name="com.google.android.dialer" />
         <package android:name="com.facebook.orca" />
         <package android:name="com.facebook.katana" />
         <package android:name="com.snapchat.android" />
 
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.LAUNCHER" />
+        </intent>
         <intent>
             <action android:name="android.speech.RecognitionService" />
         </intent>
@@ -66,6 +75,7 @@
     </queries>
 
     <application
+        android:name=".VoxPilotApplication"
         android:allowBackup="true"
         android:dataExtractionRules="@xml/data_extraction_rules"
         android:fullBackupContent="@xml/backup_rules"
@@ -101,7 +111,7 @@
                 android:resource="@xml/voxpilot_accessibility_config" />
         </service>
 
-        <!-- Background foreground microphone service for hidden hands-free voice control -->
+        <!-- Background foreground microphone service for Hidden Pilot hands-free voice control -->
         <service
             android:name=".service.VoiceAgentService"
             android:exported="false"

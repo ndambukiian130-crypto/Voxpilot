@@ -374,6 +374,8 @@ fun PilotApp(
                             onToggleConfirmBefore = viewModel::toggleConfirmBefore,
                             onToggleAutoLaunchSafe = viewModel::toggleAutoLaunchSafe,
                             onSelectPreferredWhatsApp = viewModel::selectPreferredWhatsApp,
+                            onToggleContinuousHidden = viewModel::toggleContinuousHidden,
+                            onSaveOptionalApiKey = viewModel::saveOptionalApiKey,
                         )
                     }
                 }
